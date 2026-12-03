@@ -1,0 +1,14 @@
+/target/
+/dist/
+/node_modules/
+/driver/
+*.exe
+*.dll
+*.pdb
+*.cmd
+*.log
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/

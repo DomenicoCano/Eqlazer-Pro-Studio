@@ -1,0 +1,11 @@
+[package]
+name = "eqlazer-dsp"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "eqlazer_dsp"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+eqlazer-common = { path = "../eqlazer-common" }
