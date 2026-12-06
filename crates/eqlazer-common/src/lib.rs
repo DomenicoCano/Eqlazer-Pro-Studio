@@ -1,3 +1,4 @@
+pub mod mic;
 pub mod presets;
 pub mod shm;
 

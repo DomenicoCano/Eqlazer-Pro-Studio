@@ -3,14 +3,20 @@
 mod analyzer;
 mod audio_bridge;
 mod autostart;
+mod mic_bridge;
 mod presets;
 
 use analyzer::{compute_eq_curve, EqCurveResponse, SpectrumAnalyzer, TelemetrySnapshot};
 use audio_bridge::{
     run_elevated_install_vcable, AudioBridgeController, BridgeStatus, TestMode,
 };
+use eqlazer_common::mic::{MicParams, MicPreset};
 use eqlazer_common::{
     shm::ShmHandle, AppAutoRule, AppSettings, DspParams, StudioPreset, APP_SETTINGS_PATH,
+};
+use mic_bridge::{
+    delete_mic_preset, load_mic_presets, run_elevated_install_hificable, save_mic_preset,
+    MicBridgeController, MicStatus, MicTelemetrySnapshot,
 };
 use presets::{
     delete_user_preset, get_foreground_process_name, load_all_presets, load_app_rules,
@@ -36,6 +42,7 @@ static WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
 struct AppState {
     shm: Arc<ShmHandle>,
     bridge: Arc<AudioBridgeController>,
+    mic: Arc<MicBridgeController>,
     analyzer: Mutex<SpectrumAnalyzer>,
     auto_profile_enabled: AtomicBool,
     last_auto_preset: Mutex<Option<String>>,
@@ -209,7 +216,91 @@ fn minimize_to_tray(app: AppHandle) {
 fn quit_and_restore_audio(app: AppHandle, state: State<AppState>) {
     state.quitting.store(true, Ordering::SeqCst);
     state.bridge.restore_physical_default();
+    if state.mic.status().hificable_is_default_mic {
+        let _ = state.mic.set_virtual_mic_default_os(false);
+    }
     app.exit(0);
+}
+
+#[tauri::command]
+fn get_mic_status(state: State<AppState>) -> MicStatus {
+    state.mic.status()
+}
+
+#[tauri::command]
+fn get_mic_params(state: State<AppState>) -> MicParams {
+    state.mic.params()
+}
+
+#[tauri::command]
+fn set_mic_params(state: State<AppState>, params: MicParams) -> MicParams {
+    state.mic.set_params(params)
+}
+
+#[tauri::command]
+fn get_mic_telemetry(state: State<AppState>) -> MicTelemetrySnapshot {
+    state.mic.telemetry()
+}
+
+#[tauri::command]
+fn get_mic_presets() -> Vec<MicPreset> {
+    load_mic_presets()
+}
+
+#[tauri::command]
+fn save_mic_preset_cmd(preset: MicPreset) -> Result<Vec<MicPreset>, String> {
+    save_mic_preset(preset)
+}
+
+#[tauri::command]
+fn delete_mic_preset_cmd(preset_id: String) -> Result<Vec<MicPreset>, String> {
+    delete_mic_preset(&preset_id)
+}
+
+#[tauri::command]
+fn set_mic_routing(
+    state: State<AppState>,
+    input_mic_id: String,
+    monitor_device_id: String,
+    monitor_enabled: bool,
+    hotkeys_enabled: bool,
+) -> Result<MicStatus, String> {
+    state
+        .mic
+        .set_routing(input_mic_id, monitor_device_id, monitor_enabled, hotkeys_enabled)
+}
+
+#[tauri::command]
+fn install_virtual_mic_driver(state: State<AppState>) -> Result<MicStatus, String> {
+    state.mic.install_and_activate_hificable()
+}
+
+#[tauri::command]
+fn set_virtual_mic_default_os(
+    state: State<AppState>,
+    make_virtual_default: bool,
+) -> Result<MicStatus, String> {
+    state.mic.set_virtual_mic_default_os(make_virtual_default)
+}
+
+#[tauri::command]
+fn set_mic_bleep(state: State<AppState>, active: bool) {
+    state.mic.set_bleep(active);
+}
+
+#[tauri::command]
+fn trigger_mic_soundpad(state: State<AppState>, fx_name: String) {
+    state.mic.trigger_soundpad(&fx_name);
+}
+
+#[tauri::command]
+fn pick_and_load_mic_wav(state: State<AppState>) -> Result<Option<String>, String> {
+    state.mic.pick_and_load_wav()
+}
+
+#[tauri::command]
+fn mic_phrase_action(state: State<AppState>, action: String, speed: f32) {
+    state.mic.phrase_action(&action, speed);
 }
 
 #[tauri::command]
@@ -276,6 +367,21 @@ fn main() {
             }
         }
     }
+    if args.len() >= 2 && args[1] == "--elevated-install-hificable" {
+        match run_elevated_install_hificable() {
+            Ok(()) => {
+                let _ = std::fs::write(r"C:\Users\Public\Eqlazer\hificable_install.log", "OK");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                let _ = std::fs::write(
+                    r"C:\Users\Public\Eqlazer\hificable_install.log",
+                    format!("ERR: {e}"),
+                );
+                std::process::exit(1);
+            }
+        }
+    }
 
     let start_minimized = args
         .iter()
@@ -300,10 +406,12 @@ fn main() {
     let settings = load_app_settings();
     let shm = Arc::new(ShmHandle::open_or_create(true).expect("Failed to open/create shared memory"));
     let bridge = AudioBridgeController::start(shm.clone());
+    let mic = MicBridgeController::start();
 
     let app_state = AppState {
         shm,
         bridge,
+        mic,
         analyzer: Mutex::new(SpectrumAnalyzer::new()),
         auto_profile_enabled: AtomicBool::new(settings.auto_profile_enabled),
         last_auto_preset: Mutex::new(None),
@@ -323,6 +431,13 @@ fn main() {
                 app,
                 "toggle_bypass",
                 "Вкл / Выкл обработку (A/B)",
+                true,
+                None::<&str>,
+            )?;
+            let mic_mute_item = MenuItem::with_id(
+                app,
+                "toggle_mic_mute",
+                "Мут / Размут виртуального микрофона",
                 true,
                 None::<&str>,
             )?;
@@ -349,7 +464,13 @@ fn main() {
 
             let menu = Menu::with_items(
                 app,
-                &[&show_item, &bypass_item, &autostart_item, &quit_item],
+                &[
+                    &show_item,
+                    &bypass_item,
+                    &mic_mute_item,
+                    &autostart_item,
+                    &quit_item,
+                ],
             )?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
@@ -367,6 +488,11 @@ fn main() {
                             p.master_enabled = if p.master_enabled != 0 { 0 } else { 1 };
                             st.shm.layout().write_params(p);
                         }
+                        "toggle_mic_mute" => {
+                            let st: State<AppState> = app.state();
+                            let muted = st.mic.toggle_mute();
+                            let _ = app.emit("mic-mute-changed", muted);
+                        }
                         "autostart" => {
                             let st: State<AppState> = app.state();
                             let target = !autostart::is_autostart_enabled();
@@ -381,6 +507,9 @@ fn main() {
                             let st: State<AppState> = app.state();
                             st.quitting.store(true, Ordering::SeqCst);
                             st.bridge.restore_physical_default();
+                            if st.mic.status().hificable_is_default_mic {
+                                let _ = st.mic.set_virtual_mic_default_os(false);
+                            }
                             app.exit(0);
                         }
                         _ => {}
@@ -458,6 +587,13 @@ fn main() {
                     st.bridge.trigger_test(TestMode::None);
                 });
             }
+            if std::env::var("EQLAZER_SCREENSHOT_MIC").as_deref() == Ok("1") {
+                let app_mic = app.handle().clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(2200));
+                    let _ = app_mic.emit("demo-view", "mic_studio");
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -482,6 +618,20 @@ fn main() {
             get_auto_profile_enabled,
             set_auto_profile_enabled,
             poll_auto_profile,
+            get_mic_status,
+            get_mic_params,
+            set_mic_params,
+            get_mic_telemetry,
+            get_mic_presets,
+            save_mic_preset_cmd,
+            delete_mic_preset_cmd,
+            set_mic_routing,
+            install_virtual_mic_driver,
+            set_virtual_mic_default_os,
+            set_mic_bleep,
+            trigger_mic_soundpad,
+            pick_and_load_mic_wav,
+            mic_phrase_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Eqlazer Pro Studio");

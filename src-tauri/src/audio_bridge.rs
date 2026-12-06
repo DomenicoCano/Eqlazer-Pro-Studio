@@ -225,7 +225,7 @@ impl TestSynthRunner {
     }
 }
 
-fn read_registry_device_names_branch(branch: &str) -> HashMap<String, (String, String)> {
+pub(crate) fn read_registry_device_names_branch(branch: &str) -> HashMap<String, (String, String)> {
     let mut map = HashMap::new();
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let path = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{branch}");
@@ -280,8 +280,8 @@ fn find_virtual_capture_endpoint_id() -> Option<String> {
                     .cloned()
                     .unwrap_or_else(|| ("Capture".to_string(), id.clone()));
                 let combo = format!("{} {}", friendly, desc).to_lowercase();
-                if combo.contains("cable output")
-                    || (combo.contains("vb-audio") && !combo.contains("fifine"))
+                if !combo.contains("hi-fi")
+                    && (combo.contains("cable output") || combo.contains("vb-audio"))
                 {
                     return Some(id);
                 }
@@ -297,19 +297,33 @@ fn find_virtual_capture_endpoint_id() -> Option<String> {
 
 fn is_virtual_name(friendly: &str, desc: &str) -> bool {
     let combo = format!("{} {}", friendly, desc).to_lowercase();
-    combo.contains("vb-audio") || combo.contains("cable in") || combo.contains("eqlazer virtual")
+    combo.contains("vb-audio")
+        || combo.contains("cable in")
+        || combo.contains("hi-fi cable")
+        || combo.contains("eqlazer virtual")
 }
 
 fn find_preferred_virtual(endpoints: &[PlaybackEndpoint]) -> Option<&PlaybackEndpoint> {
     endpoints
         .iter()
-        .find(|e| e.is_virtual && e.friendly_name.to_lowercase().contains("cable input"))
-        .or_else(|| {
-            endpoints
-                .iter()
-                .find(|e| e.is_virtual && !e.friendly_name.to_lowercase().contains("16 ch"))
+        .find(|e| {
+            let n = e.friendly_name.to_lowercase();
+            let d = e.device_desc.to_lowercase();
+            e.is_virtual && !n.contains("hi-fi") && !d.contains("hi-fi") && n.contains("cable input")
         })
-        .or_else(|| endpoints.iter().find(|e| e.is_virtual))
+        .or_else(|| {
+            endpoints.iter().find(|e| {
+                let n = e.friendly_name.to_lowercase();
+                let d = e.device_desc.to_lowercase();
+                e.is_virtual && !n.contains("hi-fi") && !d.contains("hi-fi") && !n.contains("16 ch")
+            })
+        })
+        .or_else(|| {
+            endpoints.iter().find(|e| {
+                let d = format!("{} {}", e.friendly_name, e.device_desc).to_lowercase();
+                e.is_virtual && !d.contains("hi-fi")
+            })
+        })
 }
 
 pub fn get_default_endpoint_id(flow: windows::Win32::Media::Audio::EDataFlow) -> Option<String> {
@@ -723,7 +737,7 @@ impl AudioBridgeController {
             thread::sleep(Duration::from_millis(320));
         }
 
-        // Restore original default capture microphone (e.g. fifine Microphone)
+        // Restore original default capture microphone
         if let Some(mic_id) = orig_mic {
             let _ = set_default_audio_endpoint(&mic_id);
         }

@@ -150,3 +150,91 @@ export const REVERB_PRESETS = [
   { id: 2, name: "Кинозал IMAX 3D", desc: "Широкая глубокая сцена" },
   { id: 3, name: "Концертный Холл", desc: "Большое живое пространство" },
 ];
+
+export interface MicParams {
+  mic_enabled: number;
+  mic_mute: number;
+  preamp_db: number;
+  boost_style: number; // 0=Clean, 1=Overdrive
+  limiter_ceiling_db: number;
+  highpass_hz: number;
+  gate_enabled: number;
+  gate_threshold_db: number;
+  warmth_db: number;
+  presence_db: number;
+  comp_enabled: number;
+  comp_amount: number;
+  pitch_semitones: number;
+  sub_octave_mix: number;
+  robot_enabled: number;
+  robot_freq_hz: number;
+  radio_mode: number; // 0=Off, 1=Walkie, 2=Megaphone, 3=Old Phone
+  roger_beep_auto: number;
+  bitcrush_amount: number;
+  vibrato_depth: number;
+  vibrato_rate_hz: number;
+  echo_enabled: number;
+  echo_time_ms: number;
+  echo_feedback: number;
+  echo_mix: number;
+  echo_ping_pong: number;
+  reverb_enabled: number;
+  reverb_mix: number;
+  reverb_size: number;
+  live_reverse_enabled: number;
+  live_reverse_grain_ms: number;
+  live_reverse_mix: number;
+  soundpad_volume: number;
+}
+
+export interface MicPreset {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  builtin: boolean;
+  params: MicParams;
+}
+
+export interface MicCaptureEndpoint {
+  id: string;
+  friendly_name: string;
+  device_desc: string;
+  display_name: string;
+  is_default: boolean;
+  is_virtual: boolean;
+}
+
+export interface MicStatus {
+  hificable_installed: boolean;
+  hificable_is_default_mic: boolean;
+  bridge_running: boolean;
+  mic_enabled: boolean;
+  mic_mute: boolean;
+  monitor_enabled: boolean;
+  hotkeys_enabled: boolean;
+  input_mic_id: string;
+  input_mic_name: string;
+  virtual_render_id: string;
+  virtual_capture_id: string;
+  virtual_mic_name: string;
+  monitor_device_id: string;
+  physical_mics: MicCaptureEndpoint[];
+  total_latency_ms: number;
+  custom_wav_name: string | null;
+  last_error: string | null;
+}
+
+export interface MicTelemetrySnapshot {
+  in_peak_db: number;
+  out_peak_db: number;
+  gate_open: boolean;
+  limiter_gr_db: number;
+  phrase_recording: boolean;
+  phrase_playing: boolean;
+  phrase_duration_ms: number;
+  algo_latency_ms: number;
+  total_latency_ms: number;
+  bleep_active: boolean;
+  mic_mute: boolean;
+}

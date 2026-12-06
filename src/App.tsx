@@ -6,6 +6,10 @@ import {
   BridgeStatus,
   DspParams,
   EqCurveResponse,
+  MicParams,
+  MicPreset,
+  MicStatus,
+  MicTelemetrySnapshot,
   StudioPreset,
   TelemetrySnapshot,
 } from "./types";
@@ -13,10 +17,12 @@ import { MacroSweetenerBar } from "./components/MacroSweetenerBar";
 import { SpectrumEqCanvas } from "./components/SpectrumEqCanvas";
 import { MetersSidebar } from "./components/MetersSidebar";
 import { StudioModulesRack } from "./components/StudioModulesRack";
+import { MicrophoneStudioView } from "./components/MicrophoneStudioView";
 import {
   AlertTriangle,
   AudioWaveform,
   CheckCircle2,
+  Mic,
   Minimize2,
   Power,
   Rocket,
@@ -25,6 +31,7 @@ import {
 } from "lucide-react";
 
 export const App: React.FC = () => {
+  const [appMode, setAppMode] = useState<"speakers" | "mic">("speakers");
   const [params, setParams] = useState<DspParams | null>(null);
   const [presets, setPresets] = useState<StudioPreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("edifier-halo-juicy");
@@ -34,6 +41,11 @@ export const App: React.FC = () => {
   const [appRules, setAppRules] = useState<AppAutoRule[]>([]);
   const [autoProfileEnabled, setAutoProfileEnabled] = useState(false);
   const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [micParams, setMicParams] = useState<MicParams | null>(null);
+  const [micPresets, setMicPresets] = useState<MicPreset[]>([]);
+  const [selectedMicPresetId, setSelectedMicPresetId] = useState<string>("radio-host");
+  const [micStatus, setMicStatus] = useState<MicStatus | null>(null);
+  const [micTelemetry, setMicTelemetry] = useState<MicTelemetrySnapshot | null>(null);
   const [pageHidden, setPageHidden] = useState<boolean>(() => document.hidden);
   const [activeTab, setActiveTab] = useState<
     "devices" | "bass_clarity" | "space" | "dynamics" | "autorules"
@@ -41,6 +53,7 @@ export const App: React.FC = () => {
   const [forceGraphic, setForceGraphic] = useState<boolean | undefined>(undefined);
   const [installBusy, setInstallBusy] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
 
   const pushToast = (msg: string) => {
     setStatusToast(msg);
@@ -50,13 +63,16 @@ export const App: React.FC = () => {
   useEffect(() => {
     (async () => {
       try {
-        const [p, pr, b, rules, autoStart, autoProf] = await Promise.all([
+        const [p, pr, b, rules, autoStart, autoProf, mp, mpr, mst] = await Promise.all([
           invoke<DspParams>("get_dsp_params"),
           invoke<StudioPreset[]>("get_presets"),
           invoke<BridgeStatus>("get_bridge_status"),
           invoke<AppAutoRule[]>("get_app_rules_cmd"),
           invoke<boolean>("get_autostart_enabled"),
           invoke<boolean>("get_auto_profile_enabled"),
+          invoke<MicParams>("get_mic_params"),
+          invoke<MicPreset[]>("get_mic_presets"),
+          invoke<MicStatus>("get_mic_status"),
         ]);
         setParams(p);
         setPresets(pr);
@@ -64,6 +80,9 @@ export const App: React.FC = () => {
         setAppRules(rules);
         setAutostartEnabled(autoStart);
         setAutoProfileEnabled(autoProf);
+        setMicParams(mp);
+        setMicPresets(mpr);
+        setMicStatus(mst);
         if (b.vcable_installed && b.vcable_is_default_output) {
           setActiveTab("bass_clarity");
         }
@@ -77,6 +96,9 @@ export const App: React.FC = () => {
 
     const unlistenAutostart = listen<boolean>("autostart-changed", (ev) => {
       setAutostartEnabled(ev.payload);
+    });
+    const unlistenMicMute = listen<boolean>("mic-mute-changed", (ev) => {
+      setMicParams((prev) => (prev ? { ...prev, mic_mute: ev.payload ? 1 : 0 } : prev));
     });
     const unlistenPreset = listen<StudioPreset>("auto-preset-changed", (ev) => {
       setParams(ev.payload.params);
@@ -93,12 +115,57 @@ export const App: React.FC = () => {
       } else if (ev.payload === "space_graphic") {
         setActiveTab("space");
         setForceGraphic(true);
+      } else if (ev.payload === "mic_studio") {
+        setDemoMode(true);
+        setAppMode("mic");
+        setMicStatus({
+          hificable_installed: true,
+          hificable_is_default_mic: false,
+          bridge_running: true,
+          mic_enabled: true,
+          mic_mute: false,
+          monitor_enabled: false,
+          hotkeys_enabled: true,
+          input_mic_id: "demo-mic",
+          input_mic_name: "USB Студийный Микрофон (пример)",
+          virtual_render_id: "demo-vren",
+          virtual_capture_id: "demo-vcap",
+          virtual_mic_name: "Hi-Fi Cable Output (VB-Audio Hi-Fi Cable)",
+          monitor_device_id: "",
+          physical_mics: [
+            {
+              id: "demo-mic",
+              friendly_name: "USB Студийный Микрофон",
+              device_desc: "пример",
+              display_name: "USB Студийный Микрофон (пример)",
+              is_default: false,
+              is_virtual: false,
+            },
+          ],
+          total_latency_ms: 19.8,
+          custom_wav_name: null,
+          last_error: null,
+        });
+        setMicTelemetry({
+          in_peak_db: -11.4,
+          out_peak_db: -4.2,
+          gate_open: true,
+          limiter_gr_db: 1.8,
+          phrase_recording: false,
+          phrase_playing: false,
+          phrase_duration_ms: 2450,
+          algo_latency_ms: 0.0,
+          total_latency_ms: 19.8,
+          bleep_active: false,
+          mic_mute: false,
+        });
       }
     });
 
     return () => {
       document.removeEventListener("visibilitychange", onVisChange);
       void unlistenAutostart.then((fn) => fn());
+      void unlistenMicMute.then((fn) => fn());
       void unlistenPreset.then((fn) => fn());
       void unlistenDemo.then((fn) => fn());
     };
@@ -107,6 +174,11 @@ export const App: React.FC = () => {
   const updateParams = useCallback((next: DspParams) => {
     setParams(next);
     void invoke<DspParams>("set_dsp_params", { params: next });
+  }, []);
+
+  const updateMicParams = useCallback((next: MicParams) => {
+    setMicParams(next);
+    void invoke<MicParams>("set_mic_params", { params: next });
   }, []);
 
   useEffect(() => {
@@ -119,7 +191,7 @@ export const App: React.FC = () => {
 
   // Adaptive Eco Telemetry Loop: pauses completely when minimized, 20 FPS on audio, 4 FPS in silence
   useEffect(() => {
-    if (pageHidden) return;
+    if (pageHidden || appMode !== "speakers") return;
     let alive = true;
     let timerId = 0;
     let settledSilence = false;
@@ -164,7 +236,35 @@ export const App: React.FC = () => {
       alive = false;
       window.clearTimeout(timerId);
     };
-  }, [pageHidden]);
+  }, [pageHidden, appMode]);
+
+  useEffect(() => {
+    if (pageHidden || appMode !== "mic" || demoMode) return;
+    let alive = true;
+    const pollTel = window.setInterval(async () => {
+      if (!alive) return;
+      try {
+        const t = await invoke<MicTelemetrySnapshot>("get_mic_telemetry");
+        if (alive) setMicTelemetry(t);
+      } catch {
+        // ignore
+      }
+    }, 55);
+    const pollSt = window.setInterval(async () => {
+      if (!alive) return;
+      try {
+        const st = await invoke<MicStatus>("get_mic_status");
+        if (alive) setMicStatus(st);
+      } catch {
+        // ignore
+      }
+    }, 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(pollTel);
+      window.clearInterval(pollSt);
+    };
+  }, [pageHidden, appMode, demoMode]);
 
   // Only poll COM/registry device status when Devices tab is open or sweep test is running
   useEffect(() => {
@@ -346,6 +446,63 @@ export const App: React.FC = () => {
                 <span style={{ color: "#67e8f9", fontWeight: 600 }}>• Стерео L↔R: ВКЛ</span>
               )}
             </div>
+          </div>
+
+          {/* Primary Studio Switcher: Speakers Mastering <-> Microphone Voice FX */}
+          <div
+            style={{
+              display: "flex",
+              gap: 4,
+              padding: 3,
+              borderRadius: 11,
+              background: "rgba(9,13,22,0.85)",
+              border: "1px solid rgba(148,163,184,0.18)",
+              marginLeft: 6,
+            }}
+          >
+            <button
+              onClick={() => setAppMode("speakers")}
+              style={{
+                padding: "5px 11px",
+                borderRadius: 8,
+                border: "none",
+                background:
+                  appMode === "speakers"
+                    ? "linear-gradient(135deg, rgba(6,182,212,0.28), rgba(59,130,246,0.22))"
+                    : "transparent",
+                color: appMode === "speakers" ? "#f8fafc" : "#94a3b8",
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Speaker size={13} /> Динамики
+            </button>
+            <button
+              onClick={() => setAppMode("mic")}
+              style={{
+                padding: "5px 11px",
+                borderRadius: 8,
+                border: "none",
+                background:
+                  appMode === "mic"
+                    ? "linear-gradient(135deg, rgba(168,85,247,0.32), rgba(244,63,94,0.22))"
+                    : "transparent",
+                color: appMode === "mic" ? "#f8fafc" : "#94a3b8",
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Mic size={13} color={micStatus?.bridge_running ? "#34d399" : undefined} />
+              Микрофон (Telegram)
+            </button>
           </div>
         </div>
 
@@ -530,56 +687,83 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content + Meters Sidebar */}
-      <div style={{ display: "flex", gap: 10, flex: 1, minHeight: 0 }}>
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-            flex: 1,
-            minWidth: 0,
-            overflowY: "auto",
+      {/* Main Content Area: Speakers Mastering OR Microphone Studio */}
+      {appMode === "mic" && micParams ? (
+        <MicrophoneStudioView
+          micParams={micParams}
+          micStatus={micStatus}
+          micTelemetry={micTelemetry}
+          micPresets={micPresets}
+          selectedPresetId={selectedMicPresetId}
+          physicalSpeakers={bridge?.physical_devices ?? []}
+          onUpdateParams={updateMicParams}
+          onSelectPreset={(pr) => {
+            setSelectedMicPresetId(pr.id);
+            updateMicParams({
+              ...pr.params,
+              mic_enabled: micParams.mic_enabled,
+              mic_mute: micParams.mic_mute,
+            });
+            pushToast(`Голос: ${pr.name}`);
           }}
-          className="studio-scroll"
-        >
-          <MacroSweetenerBar params={params} onUpdate={updateParams} />
-          <SpectrumEqCanvas
-            params={params}
-            telemetry={telemetry}
-            eqCurve={eqCurve}
-            onUpdate={updateParams}
-            forceGraphicMode={forceGraphic}
-          />
-          <StudioModulesRack
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            params={params}
-            presets={presets}
-            appRules={appRules}
-            autoProfileEnabled={autoProfileEnabled}
-            autostartEnabled={autostartEnabled}
-            bridge={bridge}
-            installBusy={installBusy}
-            onUpdateParams={updateParams}
-            onSetRouting={handleSetRouting}
-            onInstallVirtualSpeaker={handleInstallVirtualSpeaker}
-            onActivateVirtualDefault={handleActivateVirtualDefault}
-            onTriggerTest={(mode) => void invoke("trigger_test_signal", { mode })}
-            onSaveAppRules={(rules) => {
-              setAppRules(rules);
-              void invoke("save_app_rules_cmd", { rules });
+          onPresetsUpdated={(list, selId) => {
+            setMicPresets(list);
+            setSelectedMicPresetId(selId);
+          }}
+          onStatusUpdated={setMicStatus}
+          onToast={pushToast}
+        />
+      ) : (
+        <div style={{ display: "flex", gap: 10, flex: 1, minHeight: 0 }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              flex: 1,
+              minWidth: 0,
+              overflowY: "auto",
             }}
-            onToggleAutoProfile={(enabled) => {
-              setAutoProfileEnabled(enabled);
-              void invoke("set_auto_profile_enabled", { enabled });
-            }}
-            onToggleAutostart={(enabled) => void handleToggleAutostart(enabled)}
-          />
-        </div>
+            className="studio-scroll"
+          >
+            <MacroSweetenerBar params={params} onUpdate={updateParams} />
+            <SpectrumEqCanvas
+              params={params}
+              telemetry={telemetry}
+              eqCurve={eqCurve}
+              onUpdate={updateParams}
+              forceGraphicMode={forceGraphic}
+            />
+            <StudioModulesRack
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              params={params}
+              presets={presets}
+              appRules={appRules}
+              autoProfileEnabled={autoProfileEnabled}
+              autostartEnabled={autostartEnabled}
+              bridge={bridge}
+              installBusy={installBusy}
+              onUpdateParams={updateParams}
+              onSetRouting={handleSetRouting}
+              onInstallVirtualSpeaker={handleInstallVirtualSpeaker}
+              onActivateVirtualDefault={handleActivateVirtualDefault}
+              onTriggerTest={(mode) => void invoke("trigger_test_signal", { mode })}
+              onSaveAppRules={(rules) => {
+                setAppRules(rules);
+                void invoke("save_app_rules_cmd", { rules });
+              }}
+              onToggleAutoProfile={(enabled) => {
+                setAutoProfileEnabled(enabled);
+                void invoke("set_auto_profile_enabled", { enabled });
+              }}
+              onToggleAutostart={(enabled) => void handleToggleAutostart(enabled)}
+            />
+          </div>
 
-        <MetersSidebar params={params} telemetry={telemetry} onUpdate={updateParams} />
-      </div>
+          <MetersSidebar params={params} telemetry={telemetry} onUpdate={updateParams} />
+        </div>
+      )}
 
       {statusToast && (
         <div

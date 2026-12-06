@@ -1,4 +1,5 @@
 pub mod dsp;
+pub mod mic_dsp;
 pub mod vst2_abi;
 
 use crate::dsp::MasteringEngine;
